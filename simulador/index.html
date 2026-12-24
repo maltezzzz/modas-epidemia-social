@@ -1,0 +1,195 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Simulador AED: como uma moda sobe e some</title>
+<style>
+  :root {
+    color-scheme: light;
+    --fundo: #ffffff; --painel: #f5f5f5; --tinta: #191919; --suave: #666666; --grade: #e6e6e6;
+    --entrar: #257de0; --largar: #f47230; --empate: #666666; --real: #191919;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      color-scheme: dark;
+      --fundo: #191919; --painel: #242424; --tinta: #efefef; --suave: #9c9c9c; --grade: #383838;
+      --entrar: #338ced; --largar: #e76624; --empate: #9c9c9c; --real: #efefef;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--fundo); color: var(--tinta); font: 16px/1.5 system-ui, "Segoe UI", Arial, sans-serif; }
+  main { max-width: 1040px; margin: 0 auto; padding: 28px 20px 40px; }
+  h1 { font-size: 1.6rem; line-height: 1.2; margin: 0 0 6px; text-wrap: balance; }
+  p { margin: 0; }
+  .intro { color: var(--suave); max-width: 68ch; margin-bottom: 22px; }
+  .tela { display: grid; grid-template-columns: 280px minmax(0, 1fr); gap: 28px; align-items: start; }
+  @media (max-width: 800px) { .tela { grid-template-columns: minmax(0, 1fr); } }
+  .controles { display: grid; gap: 18px; background: var(--painel); border-radius: 10px; padding: 18px; }
+  label { display: block; font-size: .92rem; font-weight: 600; }
+  label span { float: right; font-variant-numeric: tabular-nums; }
+  small { display: block; color: var(--suave); font-size: .82rem; line-height: 1.35; font-weight: 400; }
+  input[type=range] { width: 100%; margin: 8px 0 2px; accent-color: var(--entrar); }
+  select { width: 100%; margin-top: 8px; padding: 8px; font: inherit; font-size: .92rem; color: var(--tinta);
+           background: var(--fundo); border: 1px solid var(--grade); border-radius: 6px; }
+  :focus-visible { outline: 2px solid var(--entrar); outline-offset: 2px; }
+  .veredito { font-size: 1.08rem; font-weight: 600; min-height: 3.1em; margin-bottom: 4px; max-width: 60ch; }
+  svg { display: block; width: 100%; height: auto; aspect-ratio: auto; touch-action: pan-y; }
+  svg text { fill: var(--suave); font-size: 13px; }
+  svg .forte { fill: var(--tinta); }
+  .legenda { display: flex; flex-wrap: wrap; gap: 6px 22px; font-size: .88rem; margin: 2px 0 18px; }
+  .legenda i { display: inline-block; width: 22px; height: 0; border-top: 3px solid; vertical-align: middle; margin-right: 8px; }
+  dl { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; margin: 0; }
+  @media (max-width: 560px) { dl { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+  dt { color: var(--suave); font-size: .82rem; line-height: 1.3; }
+  dd { margin: 0; font-size: 1.45rem; font-weight: 600; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Como uma moda sobe e some</h1>
+  <p class="intro">Modelo com três grupos: alheios, empolgados e desinteressados. Mexa nos controles, ou escolha uma
+    moda real, e veja quem é mais contagioso: entrar ou largar.</p>
+  <div class="tela">
+    <div class="controles">
+      <div>
+        <label for="r0">Contágio, R₀ <span id="r0v"></span></label>
+        <input type="range" id="r0" min="0" max="100" step="1">
+        <small>quantos alheios cada empolgado atrai no começo</small>
+      </div>
+      <div>
+        <label for="p">Imitação, ν/β <span id="pv"></span></label>
+        <input type="range" id="p" min="0" max="3" step="0.05">
+        <small>força de largar porque outros largaram, comparada com a força de entrar</small>
+      </div>
+      <div>
+        <label for="dias">Duração da subida <span id="diasv"></span></label>
+        <input type="range" id="dias" min="5" max="100" step="1">
+        <small>dias para ir de 25% do pico até o pico</small>
+      </div>
+      <div>
+        <label for="moda">Comparar com uma moda real</label>
+        <select id="moda"><option value="">nenhuma</option></select>
+        <small>acessos na Wikipédia em inglês, média de 7 dias</small>
+      </div>
+    </div>
+    <div>
+      <p class="veredito" id="veredito" aria-live="polite"></p>
+      <svg id="grafico" role="img" aria-label="Curva de empolgados ao longo do tempo"></svg>
+      <div class="legenda" id="legenda"></div>
+      <dl>
+        <div><dt>queda até 25%</dt><dd id="queda"></dd></div>
+        <div><dt>queda ÷ subida</dt><dd id="razao"></dd></div>
+        <div><dt>entra na moda em algum momento</dt><dd id="alcance"></dd></div>
+        <div><dt>na moda ao mesmo tempo, no pico</dt><dd id="pico"></dd></div>
+      </dl>
+    </div>
+  </div>
+</main>
+<script src="modas.js"></script>
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+const virgula = (x, casas) => x.toFixed(casas).replace(".", ",");
+const MODAS = window.MODAS || [];
+
+// Runge-Kutta de quarta ordem com beta = 1; a escala de dias entra depois
+function simular(r0, p) {
+  const g = 1 / r0, h = 0.02, t = [], e = [];
+  const f = y => { const c = y[0] * y[1], q = g * y[1] + p * y[1] * y[2]; return [-c, c - q, q]; };
+  const mais = (y, k, s) => y.map((v, i) => v + s * k[i]);
+  let y = [1 - 1e-6, 1e-6, 0], topo = 0;
+  for (let n = 0; n < 60000; n++) {
+    t.push(n * h); e.push(y[1]); topo = Math.max(topo, y[1]);
+    if (y[1] < 0.004 * topo && topo > 1e-4) break;
+    const k1 = f(y), k2 = f(mais(y, k1, h / 2)), k3 = f(mais(y, k2, h / 2)), k4 = f(mais(y, k3, h));
+    y = y.map((v, i) => v + h / 6 * (k1[i] + 2 * k2[i] + 2 * k3[i] + k4[i]));
+  }
+  const ip = e.indexOf(topo), [e0, e2] = [e[ip - 1], e[ip + 1]];
+  const tp = t[ip] + h / 2 * (e0 - e2) / (e0 - 2 * topo + e2);  // topo da parábola: pico entre dois passos
+  const cruza = passo => {
+    let i = ip; while (e[i] > topo / 4) i += passo;
+    return Math.abs(t[i] - tp) - h * (topo / 4 - e[i]) / (e[i - passo] - e[i]);
+  };
+  return { x: t.map(v => v - tp), y: e.map(v => v / topo), subida: cruza(-1), queda: cruza(1), topo, alcance: 1 - y[0] };
+}
+
+const ler = () => ({ r0: 1.2 * Math.pow(25 / 1.2, $("r0").value / 100), p: +$("p").value, dias: +$("dias").value });
+const interpola = (xs, ys, x) => {
+  if (x < xs[0] || x > xs[xs.length - 1]) return null;
+  let a = 0, b = xs.length - 1;
+  while (b - a > 1) { const m = (a + b) >> 1; xs[m] <= x ? a = m : b = m; }
+  return ys[a] + (ys[b] - ys[a]) * (x - xs[a]) / (xs[b] - xs[a] || 1);
+};
+
+let estado;
+function desenhar() {
+  const c = ler(), s = simular(c.r0, c.p), escala = c.dias / s.subida, queda = s.queda * escala;
+  const moda = MODAS.find(m => m.nome === $("moda").value);
+  $("r0v").textContent = virgula(c.r0, 1); $("pv").textContent = virgula(c.p, 2); $("diasv").textContent = c.dias + " dias";
+  const razao = queda / c.dias, empate = Math.abs(c.p - 1) < 0.001;
+  const cor = empate ? "var(--empate)" : c.p < 1 ? "var(--entrar)" : "var(--largar)";
+  $("veredito").textContent = empate ? "Empate: entrar e largar contagiam igual, e a queda dura o mesmo que a subida."
+    : c.p < 1 ? "Entrar é mais contagioso do que largar: a moda cai mais devagar do que subiu."
+    : "Largar é mais contagioso do que entrar: a moda cai mais rápido do que subiu.";
+  $("queda").textContent = Math.round(queda) + " dias"; $("razao").textContent = virgula(razao, 2);
+  $("alcance").textContent = Math.round(100 * s.alcance) + "%"; $("pico").textContent = Math.round(100 * s.topo) + "%";
+
+  // o desenho acompanha a largura da tela para o texto não encolher no celular
+  const L = Math.max(300, Math.round($("grafico").clientWidth)), A = Math.round(Math.min(380, Math.max(250, L * 0.52)));
+  $("grafico").setAttribute("viewBox", `0 0 ${L} ${A}`);
+  const E = 46, D = L - 12, T = 14, B = A - 42, xmin = -2.2 * c.dias, xmax = Math.max(4.2 * c.dias, 1.35 * queda);
+  const X = v => E + (v - xmin) / (xmax - xmin) * (D - E), Y = v => B - v * (B - T);
+  const caminho = (xs, ys) => {
+    let d = ""; xs.forEach((v, i) => { if (v >= xmin && v <= xmax) d += (d ? "L" : "M") + X(v).toFixed(1) + " " + Y(ys[i]).toFixed(1); });
+    return d;
+  };
+  const dias = s.x.map(v => v * escala), passo = [1, 2, 5, 10, 20, 50, 100, 200].find(q => (xmax - xmin) / q <= L / 75) || 500;
+  let g = "";
+  for (const v of [0, .25, .5, .75, 1])
+    g += `<line x1="${E}" x2="${D}" y1="${Y(v)}" y2="${Y(v)}" stroke="var(--grade)"/><text x="${E - 8}" y="${Y(v) + 4}" text-anchor="end">${v * 100}%</text>`;
+  for (let v = Math.ceil(xmin / passo) * passo; v <= xmax; v += passo)
+    g += `<text x="${X(v)}" y="${B + 20}" text-anchor="middle">${v}</text>`;
+  g += `<text x="${(E + D) / 2}" y="${B + 39}" text-anchor="middle">dias desde o pico</text>`;
+  if (moda) g += `<path d="${caminho(moda.x, moda.y)}" fill="none" stroke="var(--real)" stroke-width="1.4" opacity=".75"/>`;
+  g += `<path d="${caminho(dias, s.y)}" fill="none" stroke="${cor}" stroke-width="3" stroke-linejoin="round"/>`;
+  for (const [a, b, rotulo] of [[-c.dias, 0, c.dias], [0, queda, Math.round(queda)]]) {
+    g += `<line x1="${X(a) + 3}" x2="${X(b) - 3}" y1="${Y(.25)}" y2="${Y(.25)}" stroke="var(--tinta)" stroke-width="1.5" marker-start="url(#s)" marker-end="url(#s)"/>`;
+    g += `<text class="forte" x="${X((a + b) / 2)}" y="${Y(.25) + 18}" text-anchor="middle">${rotulo} dias</text>`;
+  }
+  g += `<g id="mira" visibility="hidden"><line y1="${T}" y2="${B}" stroke="var(--suave)"/><rect width="168" height="${moda ? 62 : 44}" rx="6" fill="var(--painel)" stroke="var(--grade)"/><text class="forte"></text><text></text><text></text></g>`;
+  $("grafico").innerHTML = `<defs><marker id="s" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L8 4L0 8z" fill="var(--tinta)"/></marker></defs>` + g;
+  $("legenda").innerHTML = `<span><i style="border-color:${cor}"></i>modelo</span>` + (moda ? `<span><i style="border-color:var(--real)"></i></span>` : "");
+  if (moda) $("legenda").lastChild.append(moda.nome);
+  estado = { X, L, E, D, xmin, xmax, dias, y: s.y, moda };
+}
+
+$("grafico").addEventListener("pointermove", ev => {
+  const q = $("grafico").getBoundingClientRect(), m = estado, x = (ev.clientX - q.left) / q.width * m.L, mira = $("mira");
+  if (x < m.E || x > m.D) return mira.setAttribute("visibility", "hidden");
+  const dia = Math.round(m.xmin + (x - m.E) / (m.D - m.E) * (m.xmax - m.xmin)), px = m.X(dia);
+  const cx = px + 178 > m.D ? px - 178 : px + 10, [linha, caixa, a, b, c] = mira.children;
+  linha.setAttribute("x1", px); linha.setAttribute("x2", px); caixa.setAttribute("x", cx); caixa.setAttribute("y", 20);
+  const real = m.moda && interpola(m.moda.x, m.moda.y, dia), mod = interpola(m.dias, m.y, dia);
+  [[a, dia === 0 ? "dia do pico" : Math.abs(dia) + (dia < 0 ? " dias antes" : " dias depois")],
+   [b, "modelo: " + Math.round(100 * (mod || 0)) + "% do pico"],
+   [c, real == null ? "" : "real: " + Math.round(100 * real) + "% do pico"]].forEach(([t, s], i) => {
+    t.textContent = s; t.setAttribute("x", cx + 10); t.setAttribute("y", 38 + 18 * i); });
+  mira.setAttribute("visibility", "visible");
+});
+$("grafico").addEventListener("pointerleave", () => $("mira").setAttribute("visibility", "hidden"));
+
+const por = (r0, p, dias) => { $("r0").value = 100 * Math.log(r0 / 1.2) / Math.log(25 / 1.2); $("p").value = p; $("dias").value = dias; };
+MODAS.forEach(m => $("moda").add(new Option(m.nome, m.nome)));
+$("moda").addEventListener("change", () => {
+  const m = MODAS.find(k => k.nome === $("moda").value);
+  if (m) por(m.r0 || 2, m.r0 ? 0 : 3, Math.round(m.subida));
+  desenhar();
+});
+["r0", "p", "dias"].forEach(id => $(id).addEventListener("input", desenhar));
+addEventListener("resize", desenhar);
+if (MODAS.some(m => m.nome === "Fidget spinner")) { $("moda").value = "Fidget spinner"; $("moda").dispatchEvent(new Event("change")); }
+else { por(5, 0, 27); desenhar(); }
+</script>
+</body>
+</html>
